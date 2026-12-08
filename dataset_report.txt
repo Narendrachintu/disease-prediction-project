@@ -1,0 +1,225 @@
+
+============================================================
+Dataset: ckd-dataset-v2.csv
+Shape: (202, 29)
+Columns: ['bp (Diastolic)', 'bp limit', 'sg', 'al', 'class', 'rbc', 'su', 'pc', 'pcc', 'ba', 'bgr', 'bu', 'sod', 'sc', 'pot', 'hemo', 'pcv', 'rbcc', 'wbcc', 'htn', 'dm', 'cad', 'appet', 'pe', 'ane', 'grf', 'stage', 'affected', 'age']
+Missing values:
+bp (Diastolic)    1
+bp limit          1
+sg                1
+al                1
+class             1
+rbc               1
+su                1
+pc                1
+pcc               1
+ba                1
+bgr               1
+bu                1
+sod               1
+sc                1
+pot               1
+hemo              1
+pcv               1
+rbcc              1
+wbcc              1
+htn               1
+dm                1
+cad               1
+appet             1
+pe                1
+ane               1
+grf               1
+stage             1
+affected          0
+age               0
+dtype: int64
+Duplicate rows: 0
+First 5 rows:
+  bp (Diastolic)  bp limit             sg        al     class       rbc        su        pc       pcc        ba        bgr           bu        sod        sc       pot         hemo          pcv         rbcc           wbcc       htn        dm       cad     appet        pe       ane                grf     stage  affected       age
+0       discrete  discrete       discrete  discrete  discrete  discrete  discrete  discrete  discrete  discrete   discrete     discrete   discrete  discrete  discrete     discrete     discrete     discrete       discrete  discrete  discrete  discrete  discrete  discrete  discrete           discrete  discrete  discrete  discrete
+1            NaN       NaN            NaN       NaN       NaN       NaN       NaN       NaN       NaN       NaN        NaN          NaN        NaN       NaN       NaN          NaN          NaN          NaN            NaN       NaN       NaN       NaN       NaN       NaN       NaN                NaN       NaN     class      meta
+2              0         0  1.019 - 1.021     1 - 1       ckd         0       < 0         0         0         0      < 112       < 48.1  138 - 143    < 3.65    < 7.31  11.3 - 12.6  33.5 - 37.4  4.46 - 5.05    7360 - 9740         0         0         0         0         0         0          ≥ 227.944        s1         1      < 12
+3              0         0  1.009 - 1.011       < 0       ckd         0       < 0         0         0         0  112 - 154       < 48.1  133 - 138    < 3.65    < 7.31  11.3 - 12.6  33.5 - 37.4  4.46 - 5.05  12120 - 14500         0         0         0         0         0         0          ≥ 227.944        s1         1      < 12
+4              0         0  1.009 - 1.011       ≥ 4       ckd         1       < 0         1         0         1      < 112  48.1 - 86.2  133 - 138    < 3.65    < 7.31     8.7 - 10  29.6 - 33.5  4.46 - 5.05  14500 - 16880         0         0         0         1         0         0  127.281 - 152.446        s1         1      < 12
+
+============================================================
+Dataset: dataR2.csv
+Shape: (116, 10)
+Columns: ['Age', 'BMI', 'Glucose', 'Insulin', 'HOMA', 'Leptin', 'Adiponectin', 'Resistin', 'MCP.1', 'Classification']
+Missing values:
+Age               0
+BMI               0
+Glucose           0
+Insulin           0
+HOMA              0
+Leptin            0
+Adiponectin       0
+Resistin          0
+MCP.1             0
+Classification    0
+dtype: int64
+Duplicate rows: 0
+First 5 rows:
+   Age        BMI  Glucose  Insulin      HOMA   Leptin  Adiponectin  Resistin    MCP.1  Classification
+0   48  23.500000       70    2.707  0.467409   8.8071     9.702400   7.99585  417.114               1
+1   83  20.690495       92    3.115  0.706897   8.8438     5.429285   4.06405  468.786               1
+2   82  23.124670       91    4.498  1.009651  17.9393    22.432040   9.27715  554.697               1
+3   68  21.367521       77    3.226  0.612725   9.8827     7.169560  12.76600  928.220               1
+4   86  21.111111       92    3.549  0.805386   6.6994     4.819240  10.57635  773.920               1
+
+============================================================
+Dataset: diabetic_data.csv
+Shape: (101766, 50)
+Columns: ['encounter_id', 'patient_nbr', 'race', 'gender', 'age', 'weight', 'admission_type_id', 'discharge_disposition_id', 'admission_source_id', 'time_in_hospital', 'payer_code', 'medical_specialty', 'num_lab_procedures', 'num_procedures', 'num_medications', 'number_outpatient', 'number_emergency', 'number_inpatient', 'diag_1', 'diag_2', 'diag_3', 'number_diagnoses', 'max_glu_serum', 'A1Cresult', 'metformin', 'repaglinide', 'nateglinide', 'chlorpropamide', 'glimepiride', 'acetohexamide', 'glipizide', 'glyburide', 'tolbutamide', 'pioglitazone', 'rosiglitazone', 'acarbose', 'miglitol', 'troglitazone', 'tolazamide', 'examide', 'citoglipton', 'insulin', 'glyburide-metformin', 'glipizide-metformin', 'glimepiride-pioglitazone', 'metformin-rosiglitazone', 'metformin-pioglitazone', 'change', 'diabetesMed', 'readmitted']
+Missing values:
+encounter_id                    0
+patient_nbr                     0
+race                            0
+gender                          0
+age                             0
+weight                          0
+admission_type_id               0
+discharge_disposition_id        0
+admission_source_id             0
+time_in_hospital                0
+payer_code                      0
+medical_specialty               0
+num_lab_procedures              0
+num_procedures                  0
+num_medications                 0
+number_outpatient               0
+number_emergency                0
+number_inpatient                0
+diag_1                          0
+diag_2                          0
+diag_3                          0
+number_diagnoses                0
+max_glu_serum               96420
+A1Cresult                   84748
+metformin                       0
+repaglinide                     0
+nateglinide                     0
+chlorpropamide                  0
+glimepiride                     0
+acetohexamide                   0
+glipizide                       0
+glyburide                       0
+tolbutamide                     0
+pioglitazone                    0
+rosiglitazone                   0
+acarbose                        0
+miglitol                        0
+troglitazone                    0
+tolazamide                      0
+examide                         0
+citoglipton                     0
+insulin                         0
+glyburide-metformin             0
+glipizide-metformin             0
+glimepiride-pioglitazone        0
+metformin-rosiglitazone         0
+metformin-pioglitazone          0
+change                          0
+diabetesMed                     0
+readmitted                      0
+dtype: int64
+Duplicate rows: 0
+First 5 rows:
+   encounter_id  patient_nbr             race  gender      age weight  admission_type_id  discharge_disposition_id  admission_source_id  time_in_hospital payer_code         medical_specialty  num_lab_procedures  num_procedures  num_medications  number_outpatient  number_emergency  number_inpatient  diag_1  diag_2 diag_3  number_diagnoses max_glu_serum A1Cresult metformin repaglinide nateglinide chlorpropamide glimepiride acetohexamide glipizide glyburide tolbutamide pioglitazone rosiglitazone acarbose miglitol troglitazone tolazamide examide citoglipton insulin glyburide-metformin glipizide-metformin glimepiride-pioglitazone metformin-rosiglitazone metformin-pioglitazone change diabetesMed readmitted
+0       2278392      8222157        Caucasian  Female   [0-10)      ?                  6                        25                    1                 1          ?  Pediatrics-Endocrinology                  41               0                1                  0                 0                 0  250.83       ?      ?                 1           NaN       NaN        No          No          No             No          No            No        No        No          No           No            No       No       No           No         No      No          No      No                  No                  No                       No                      No                     No     No          No         NO
+1        149190     55629189        Caucasian  Female  [10-20)      ?                  1                         1                    7                 3          ?                         ?                  59               0               18                  0                 0                 0     276  250.01    255                 9           NaN       NaN        No          No          No             No          No            No        No        No          No           No            No       No       No           No         No      No          No      Up                  No                  No                       No                      No                     No     Ch         Yes        >30
+2         64410     86047875  AfricanAmerican  Female  [20-30)      ?                  1                         1                    7                 2          ?                         ?                  11               5               13                  2                 0                 1     648     250    V27                 6           NaN       NaN        No          No          No             No          No            No    Steady        No          No           No            No       No       No           No         No      No          No      No                  No                  No                       No                      No                     No     No         Yes         NO
+3        500364     82442376        Caucasian    Male  [30-40)      ?                  1                         1                    7                 2          ?                         ?                  44               1               16                  0                 0                 0       8  250.43    403                 7           NaN       NaN        No          No          No             No          No            No        No        No          No           No            No       No       No           No         No      No          No      Up                  No                  No                       No                      No                     No     Ch         Yes         NO
+4         16680     42519267        Caucasian    Male  [40-50)      ?                  1                         1                    7                 1          ?                         ?                  51               0                8                  0                 0                 0     197     157    250                 5           NaN       NaN        No          No          No             No          No            No    Steady        No          No           No            No       No       No           No         No      No          No  Steady                  No                  No                       No                      No                     No     Ch         Yes         NO
+
+============================================================
+Dataset: heart_failure_clinical_records_dataset.csv
+Shape: (299, 13)
+Columns: ['age', 'anaemia', 'creatinine_phosphokinase', 'diabetes', 'ejection_fraction', 'high_blood_pressure', 'platelets', 'serum_creatinine', 'serum_sodium', 'sex', 'smoking', 'time', 'DEATH_EVENT']
+Missing values:
+age                         0
+anaemia                     0
+creatinine_phosphokinase    0
+diabetes                    0
+ejection_fraction           0
+high_blood_pressure         0
+platelets                   0
+serum_creatinine            0
+serum_sodium                0
+sex                         0
+smoking                     0
+time                        0
+DEATH_EVENT                 0
+dtype: int64
+Duplicate rows: 0
+First 5 rows:
+    age  anaemia  creatinine_phosphokinase  diabetes  ejection_fraction  high_blood_pressure  platelets  serum_creatinine  serum_sodium  sex  smoking  time  DEATH_EVENT
+0  75.0        0                       582         0                 20                    1  265000.00               1.9           130    1        0     4            1
+1  55.0        0                      7861         0                 38                    0  263358.03               1.1           136    1        0     6            1
+2  65.0        0                       146         0                 20                    0  162000.00               1.3           129    1        1     7            1
+3  50.0        1                       111         0                 20                    0  210000.00               1.9           137    1        0     7            1
+4  65.0        1                       160         1                 20                    0  327000.00               2.7           116    0        0     8            1
+
+============================================================
+Dataset: Indian Liver Patient Dataset (ILPD).csv
+Shape: (582, 11)
+Columns: ['65', 'Female', '0.7', '0.1', '187', '16', '18', '6.8', '3.3', '0.9', '1']
+Missing values:
+65        0
+Female    0
+0.7       0
+0.1       0
+187       0
+16        0
+18        0
+6.8       0
+3.3       0
+0.9       4
+1         0
+dtype: int64
+Duplicate rows: 13
+First 5 rows:
+   65 Female   0.7  0.1  187  16   18  6.8  3.3   0.9  1
+0  62   Male  10.9  5.5  699  64  100  7.5  3.2  0.74  1
+1  62   Male   7.3  4.1  490  60   68  7.0  3.3  0.89  1
+2  58   Male   1.0  0.4  182  14   20  6.8  3.4  1.00  1
+3  72   Male   3.9  2.0  195  27   59  7.3  2.4  0.40  1
+4  46   Male   1.8  0.7  208  19   14  7.6  4.4  1.30  1
+
+============================================================
+Dataset: parkinsons_updrs.data
+Shape: (5875, 22)
+Columns: ['subject#', 'age', 'sex', 'test_time', 'motor_UPDRS', 'total_UPDRS', 'Jitter(%)', 'Jitter(Abs)', 'Jitter:RAP', 'Jitter:PPQ5', 'Jitter:DDP', 'Shimmer', 'Shimmer(dB)', 'Shimmer:APQ3', 'Shimmer:APQ5', 'Shimmer:APQ11', 'Shimmer:DDA', 'NHR', 'HNR', 'RPDE', 'DFA', 'PPE']
+Missing values:
+subject#         0
+age              0
+sex              0
+test_time        0
+motor_UPDRS      0
+total_UPDRS      0
+Jitter(%)        0
+Jitter(Abs)      0
+Jitter:RAP       0
+Jitter:PPQ5      0
+Jitter:DDP       0
+Shimmer          0
+Shimmer(dB)      0
+Shimmer:APQ3     0
+Shimmer:APQ5     0
+Shimmer:APQ11    0
+Shimmer:DDA      0
+NHR              0
+HNR              0
+RPDE             0
+DFA              0
+PPE              0
+dtype: int64
+Duplicate rows: 0
+First 5 rows:
+   subject#  age  sex  test_time  motor_UPDRS  total_UPDRS  Jitter(%)  Jitter(Abs)  Jitter:RAP  Jitter:PPQ5  Jitter:DDP  Shimmer  Shimmer(dB)  Shimmer:APQ3  Shimmer:APQ5  Shimmer:APQ11  Shimmer:DDA       NHR     HNR     RPDE      DFA      PPE
+0         1   72    0     5.6431       28.199       34.398    0.00662     0.000034     0.00401      0.00317     0.01204  0.02565        0.230       0.01438       0.01309        0.01662      0.04314  0.014290  21.640  0.41888  0.54842  0.16006
+1         1   72    0    12.6660       28.447       34.894    0.00300     0.000017     0.00132      0.00150     0.00395  0.02024        0.179       0.00994       0.01072        0.01689      0.02982  0.011112  27.183  0.43493  0.56477  0.10810
+2         1   72    0    19.6810       28.695       35.389    0.00481     0.000025     0.00205      0.00208     0.00616  0.01675        0.181       0.00734       0.00844        0.01458      0.02202  0.020220  23.047  0.46222  0.54405  0.21014
+3         1   72    0    25.6470       28.905       35.810    0.00528     0.000027     0.00191      0.00264     0.00573  0.02309        0.327       0.01106       0.01265        0.01963      0.03317  0.027837  24.445  0.48730  0.57794  0.33277
+4         1   72    0    33.6420       29.187       36.375    0.00335     0.000020     0.00093      0.00130     0.00278  0.01703        0.176       0.00679       0.00929        0.01819      0.02036  0.011625  26.126  0.47188  0.56122  0.19361

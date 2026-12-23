@@ -10,7 +10,6 @@ import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
-from supabase_db import save_prediction_batch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -789,40 +788,6 @@ with tabs[1]:
 
                         st.success("Batch prediction completed.")
                         st.dataframe(output_df, width='stretch')
-                        class_scores = None
-                        if probabilities is not None:
-                            classes = getattr(
-                                bundle["pipeline"],
-                                "classes_",
-                                range(probabilities.shape[1])
-                            )
-                            class_scores = [
-                                {
-                                    str(decode_prediction(class_value, bundle)): float(score)
-                                    for class_value, score in zip(classes, row_scores)
-                                }
-                                for row_scores in probabilities
-                            ]
-
-                        input_records = json.loads(
-                            input_df[features].to_json(orient="records")
-                        )
-                        success, message = save_prediction_batch(
-                            st.write("Save status:", success),
-                            st.write("Database response:", message),
-                            user_email=st.session_state.get("auth_user", "guest"),
-                            category=dataset_name,
-                            inputs=input_records,
-                            results=predictions,
-                            scores=class_scores,
-                        )
-                        if success:
-                            st.success(message)
-                        else:
-                            st.warning(
-                                "Batch predictions completed, but history could not be saved."
-                            )
-                            st.caption(message)
                         st.download_button(
                             "Download prediction report (CSV)",
                             output_df.to_csv(index=False).encode("utf-8"),

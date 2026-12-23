@@ -5,10 +5,12 @@ import hmac
 import secrets
 from datetime import datetime
 
+
 import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
+from supabase_db import save_prediction_batch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,7 +177,7 @@ if not st.session_state.get("auth_user"):
 
 with st.sidebar:
     st.write(f"Signed in as **{st.session_state['auth_user']}**")
-    if st.button("Sign out", use_container_width=True):
+    if st.button("Sign out", width='stretch'):
         st.session_state["auth_user"] = None
         st.rerun()
 
@@ -320,7 +322,7 @@ def show_training_range_warnings(input_df, features, source):
             "Some entered values are outside the range observed in the training dataset. "
             "The model may be less reliable for these inputs."
         )
-        st.dataframe(pd.DataFrame(out_of_range), use_container_width=True)
+        st.dataframe(pd.DataFrame(out_of_range),width='stretch')
 
 
 # --------------------------------- SHAP explanation ---------------------------------
@@ -688,7 +690,7 @@ with tabs[0]:
                                             ["Feature", "SHAP impact"]
                                         ],
                                         hide_index=True,
-                                        use_container_width=True
+                                        width='stretch'
                                     )
                                     st.markdown("#### SHAP impact chart")
                                     st.bar_chart(
@@ -755,7 +757,7 @@ with tabs[1]:
                 try:
                     input_df = pd.read_csv(uploaded_csv)
                     st.write(f"Uploaded rows: {len(input_df)}")
-                    st.dataframe(input_df.head(), use_container_width=True)
+                    st.dataframe(input_df.head(), width='stretch')
 
                     missing = [feature for feature in features if feature not in input_df.columns]
                     if missing:
@@ -768,6 +770,7 @@ with tabs[1]:
                         predictions = bundle["pipeline"].predict(model_input)
 
                         output_df = input_df.copy()
+                        probabilities = None
                         if config.get("regression"):
                             output_df["Estimated total_UPDRS"] = predictions
                         else:
@@ -776,19 +779,50 @@ with tabs[1]:
                                 for value in predictions
                             ]
 
-                            try:
-                                if hasattr(bundle["pipeline"], "predict_proba"):
-                                    probabilities = bundle["pipeline"].predict_proba(
-                                        model_input
-                                    )
-                                    output_df["Highest model score"] = probabilities.max(axis=1)
-                            except Exception:
-                                pass
+                            if hasattr(bundle["pipeline"], "predict_proba"):
+                                probabilities = bundle["pipeline"].predict_proba(
+                                    model_input
+                                )
+                                output_df["Highest model score"] = probabilities.max(axis=1)
 
                         output_df["Selected model category"] = dataset_name
 
                         st.success("Batch prediction completed.")
-                        st.dataframe(output_df, use_container_width=True)
+                        st.dataframe(output_df, width='stretch')
+                        class_scores = None
+                        if probabilities is not None:
+                            classes = getattr(
+                                bundle["pipeline"],
+                                "classes_",
+                                range(probabilities.shape[1])
+                            )
+                            class_scores = [
+                                {
+                                    str(decode_prediction(class_value, bundle)): float(score)
+                                    for class_value, score in zip(classes, row_scores)
+                                }
+                                for row_scores in probabilities
+                            ]
+
+                        input_records = json.loads(
+                            input_df[features].to_json(orient="records")
+                        )
+                        success, message = save_prediction_batch(
+                            st.write("Save status:", success),
+                            st.write("Database response:", message),
+                            user_email=st.session_state.get("auth_user", "guest"),
+                            category=dataset_name,
+                            inputs=input_records,
+                            results=predictions,
+                            scores=class_scores,
+                        )
+                        if success:
+                            st.success(message)
+                        else:
+                            st.warning(
+                                "Batch predictions completed, but history could not be saved."
+                            )
+                            st.caption(message)
                         st.download_button(
                             "Download prediction report (CSV)",
                             output_df.to_csv(index=False).encode("utf-8"),
@@ -832,7 +866,7 @@ with tabs[2]:
             st.image(
                 image,
                 caption=f"Uploaded image: {image_type}",
-                use_container_width=True
+                width='stretch'
             )
 
             model, class_names, model_error = load_image_model()

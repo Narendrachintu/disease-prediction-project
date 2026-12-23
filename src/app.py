@@ -5,7 +5,6 @@ import hmac
 import secrets
 from datetime import datetime
 
-
 import joblib
 import numpy as np
 import pandas as pd
@@ -176,7 +175,7 @@ if not st.session_state.get("auth_user"):
 
 with st.sidebar:
     st.write(f"Signed in as **{st.session_state['auth_user']}**")
-    if st.button("Sign out", width='stretch'):
+    if st.button("Sign out", use_container_width=True):
         st.session_state["auth_user"] = None
         st.rerun()
 
@@ -190,7 +189,7 @@ def load_bundle(dataset_name):
     try:
         bundle = joblib.load(path)
     except Exception as exc:
-        return None, "This model is temporarily unavailable. Please redeploy the app after dependencies finish updating."
+        return None, f"Could not load model file: {exc}"
     if not isinstance(bundle, dict) or "pipeline" not in bundle:
         return None, "The model bundle does not contain a 'pipeline' key."
     return bundle, None
@@ -321,7 +320,7 @@ def show_training_range_warnings(input_df, features, source):
             "Some entered values are outside the range observed in the training dataset. "
             "The model may be less reliable for these inputs."
         )
-        st.dataframe(pd.DataFrame(out_of_range),width='stretch')
+        st.dataframe(pd.DataFrame(out_of_range), use_container_width=True)
 
 
 # --------------------------------- SHAP explanation ---------------------------------
@@ -350,46 +349,6 @@ def explain_with_shap(bundle, model_input, source, features):
         n=min(10, len(background)),
         random_state=42
     )
-    background = convert_frame(background, features, source)
-
-    categorical_decoders = {}
-
-    def encode_for_shap(frame):
-        encoded = frame.copy()
-        for feature in features:
-            if pd.api.types.is_numeric_dtype(background[feature].dtype):
-                encoded[feature] = pd.to_numeric(
-                    encoded[feature], errors="raise"
-                ).astype(float)
-                continue
-
-            categories = pd.concat(
-                [background[feature], model_input[feature]],
-                ignore_index=True
-            ).dropna().unique()
-            decoder = {index: value for index, value in enumerate(categories)}
-            encoder = {value: index for index, value in decoder.items()}
-            encoded[feature] = encoded[feature].map(encoder).astype(float)
-            if encoded[feature].isna().any():
-                raise ValueError(
-                    f"Could not encode categorical values for feature '{feature}'."
-                )
-            categorical_decoders[feature] = decoder
-        return encoded
-
-    def frame_for_prediction(data):
-        frame = pd.DataFrame(data, columns=features)
-        for feature, decoder in categorical_decoders.items():
-            codes = pd.to_numeric(frame[feature], errors="raise").round().astype(int)
-            frame[feature] = codes.map(decoder)
-            if frame[feature].isna().any():
-                raise ValueError(
-                    f"Could not restore categorical values for feature '{feature}'."
-                )
-        return convert_frame(frame, features, source)
-
-    background_for_shap = encode_for_shap(background)
-    model_input_for_shap = encode_for_shap(model_input)
 
     # Explain the output corresponding to the class predicted for this record.
     if hasattr(pipeline, "predict_proba"):
@@ -407,7 +366,8 @@ def explain_with_shap(bundle, model_input, source, features):
         class_index = matches[0]
 
         def prediction_function(data):
-            frame = frame_for_prediction(data)
+            frame = pd.DataFrame(data, columns=features)
+            frame = convert_frame(frame, features, source)
             return pipeline.predict_proba(frame)[:, class_index]
 
         output_description = (
@@ -428,7 +388,8 @@ def explain_with_shap(bundle, model_input, source, features):
         class_index = matches[0]
 
         def prediction_function(data):
-            frame = frame_for_prediction(data)
+            frame = pd.DataFrame(data, columns=features)
+            frame = convert_frame(frame, features, source)
             scores = np.asarray(pipeline.decision_function(frame))
             if scores.ndim == 1:
                 return scores if class_index == 1 else -scores
@@ -439,7 +400,8 @@ def explain_with_shap(bundle, model_input, source, features):
     else:
         # Regression path, used for the Parkinson's UPDRS estimate.
         def prediction_function(data):
-            frame = frame_for_prediction(data)
+            frame = pd.DataFrame(data, columns=features)
+            frame = convert_frame(frame, features, source)
             return pipeline.predict(frame)
 
         output_description = "predicted regression output"
@@ -447,13 +409,13 @@ def explain_with_shap(bundle, model_input, source, features):
     # Permutation SHAP works with many sklearn pipelines, including preprocessing.
     explainer = shap.Explainer(
         prediction_function,
-        background_for_shap,
+        background,
         algorithm="permutation"
     )
 
     # PermutationExplainer needs at least 2 * number_of_features + 1 evaluations.
     max_evals = max(2 * len(features) + 1, 100)
-    explanation = explainer(model_input_for_shap, max_evals=max_evals)
+    explanation = explainer(model_input, max_evals=max_evals)
 
     values = np.asarray(explanation.values)
     values = values.reshape(-1)
@@ -557,7 +519,7 @@ with tabs[0]:
         source = load_source(selected_disease)
 
         if model_error:
-            st.warning("This model is temporarily unavailable.")
+            st.error(model_error)
         else:
             features = get_features(bundle)
             if not features:
@@ -689,7 +651,7 @@ with tabs[0]:
                                             ["Feature", "SHAP impact"]
                                         ],
                                         hide_index=True,
-                                        width='stretch'
+                                        use_container_width=True
                                     )
                                     st.markdown("#### SHAP impact chart")
                                     st.bar_chart(
@@ -729,7 +691,7 @@ with tabs[1]:
     bundle, error = load_bundle(dataset_name)
 
     if error:
-        st.warning("This model is temporarily unavailable.")
+        st.error(error)
     else:
         features = get_features(bundle)
         source = load_source(dataset_name)
@@ -756,7 +718,7 @@ with tabs[1]:
                 try:
                     input_df = pd.read_csv(uploaded_csv)
                     st.write(f"Uploaded rows: {len(input_df)}")
-                    st.dataframe(input_df.head(), width='stretch')
+                    st.dataframe(input_df.head(), use_container_width=True)
 
                     missing = [feature for feature in features if feature not in input_df.columns]
                     if missing:
@@ -769,7 +731,6 @@ with tabs[1]:
                         predictions = bundle["pipeline"].predict(model_input)
 
                         output_df = input_df.copy()
-                        probabilities = None
                         if config.get("regression"):
                             output_df["Estimated total_UPDRS"] = predictions
                         else:
@@ -778,16 +739,19 @@ with tabs[1]:
                                 for value in predictions
                             ]
 
-                            if hasattr(bundle["pipeline"], "predict_proba"):
-                                probabilities = bundle["pipeline"].predict_proba(
-                                    model_input
-                                )
-                                output_df["Highest model score"] = probabilities.max(axis=1)
+                            try:
+                                if hasattr(bundle["pipeline"], "predict_proba"):
+                                    probabilities = bundle["pipeline"].predict_proba(
+                                        model_input
+                                    )
+                                    output_df["Highest model score"] = probabilities.max(axis=1)
+                            except Exception:
+                                pass
 
                         output_df["Selected model category"] = dataset_name
 
                         st.success("Batch prediction completed.")
-                        st.dataframe(output_df, width='stretch')
+                        st.dataframe(output_df, use_container_width=True)
                         st.download_button(
                             "Download prediction report (CSV)",
                             output_df.to_csv(index=False).encode("utf-8"),
@@ -831,7 +795,7 @@ with tabs[2]:
             st.image(
                 image,
                 caption=f"Uploaded image: {image_type}",
-                width='stretch'
+                use_container_width=True
             )
 
             model, class_names, model_error = load_image_model()

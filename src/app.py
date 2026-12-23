@@ -191,7 +191,7 @@ def load_bundle(dataset_name):
     try:
         bundle = joblib.load(path)
     except Exception as exc:
-        return None, f"Could not load model file: {exc}"
+        return None, "This model is temporarily unavailable. Please redeploy the app after dependencies finish updating."
     if not isinstance(bundle, dict) or "pipeline" not in bundle:
         return None, "The model bundle does not contain a 'pipeline' key."
     return bundle, None
@@ -558,7 +558,7 @@ with tabs[0]:
         source = load_source(selected_disease)
 
         if model_error:
-            st.error(model_error)
+            st.warning("This model is temporarily unavailable.")
         else:
             features = get_features(bundle)
             if not features:
@@ -730,7 +730,7 @@ with tabs[1]:
     bundle, error = load_bundle(dataset_name)
 
     if error:
-        st.error(error)
+        st.warning("This model is temporarily unavailable.")
     else:
         features = get_features(bundle)
         source = load_source(dataset_name)

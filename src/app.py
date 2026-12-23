@@ -663,11 +663,8 @@ with tabs[0]:
                                     )
 
                             except Exception as exc:
-                                st.warning(
-                                    "The prediction completed, but its SHAP explanation "
-                                    "could not be generated."
-                                )
-                                st.code(str(exc))
+                                st.error("SHAP explanation error:")
+                                st.exception(exc)
 
                             st.caption(
                                 "Model explanations describe statistical patterns learned "

@@ -326,115 +326,137 @@ def show_training_range_warnings(input_df, features, source):
 # --------------------------------- SHAP explanation ---------------------------------
 
 def explain_with_shap(bundle, model_input, source, features):
-    """
-    Explain the current prediction with model-agnostic SHAP.
-    Positive/negative impact refers to the model output, not medical causation.
-    """
-    try:
-        import shap
-    except ImportError as exc:
-        raise ImportError(
-            "SHAP is not installed. Add 'shap' to requirements.txt and redeploy."
-        ) from exc
+    import shap
 
     pipeline = bundle["pipeline"]
+
     background = source.reindex(columns=features).dropna()
 
     if background.empty:
-        raise ValueError(
-            "The cleaned training CSV has no complete background rows for SHAP."
-        )
+        raise ValueError("No complete background rows available.")
 
     background = background.sample(
         n=min(10, len(background)),
         random_state=42
     )
 
-    # Explain the output corresponding to the class predicted for this record.
+    # Create numeric representations for SHAP
+    mappings = {}
+    numeric_features = []
+
+    for feature in features:
+        sample = source[feature].dropna()
+        numeric = pd.to_numeric(sample, errors="coerce")
+
+        if not sample.empty and numeric.notna().mean() >= 0.8:
+            numeric_features.append(feature)
+        else:
+            categories = list(pd.unique(sample.astype(str)))
+            mappings[feature] = {
+                value: index for index, value in enumerate(categories)
+            }
+
+    def encode_frame(frame):
+        encoded = frame[features].copy()
+
+        for feature in features:
+            if feature in mappings:
+                mapping = mappings[feature]
+                encoded[feature] = encoded[feature].astype(str).map(mapping)
+            else:
+                encoded[feature] = pd.to_numeric(
+                    encoded[feature], errors="coerce"
+                )
+
+        return encoded.astype(float)
+
+    def decode_frame(frame):
+        decoded = frame[features].copy()
+
+        for feature in features:
+            if feature in mappings:
+                categories = list(mappings[feature].keys())
+                codes = decoded[feature].round().astype(int)
+                decoded[feature] = codes.map(
+                    lambda x: categories[max(0, min(x, len(categories) - 1))]
+                )
+
+        return convert_frame(decoded, features, source)
+
+    background_encoded = encode_frame(background)
+    input_encoded = encode_frame(model_input)
+
     if hasattr(pipeline, "predict_proba"):
         predicted_class = pipeline.predict(model_input)[0]
-        classes = getattr(pipeline, "classes_", None)
-        if classes is None:
-            raise ValueError("The model does not expose its class labels.")
-
-        matches = [
-            i for i, class_value in enumerate(classes)
-            if class_value == predicted_class
-        ]
-        if not matches:
-            raise ValueError("Could not match the predicted class to model classes.")
-        class_index = matches[0]
+        classes = pipeline.classes_
+        class_index = list(classes).index(predicted_class)
 
         def prediction_function(data):
             frame = pd.DataFrame(data, columns=features)
-            frame = convert_frame(frame, features, source)
+            frame = decode_frame(frame)
             return pipeline.predict_proba(frame)[:, class_index]
 
         output_description = (
-            f"model score for predicted class {decode_prediction(predicted_class, bundle)}"
+            f"model score for predicted class "
+            f"{decode_prediction(predicted_class, bundle)}"
         )
 
     elif hasattr(pipeline, "decision_function"):
         predicted_class = pipeline.predict(model_input)[0]
-        classes = getattr(pipeline, "classes_", None)
-        if classes is None:
-            raise ValueError("The model does not expose its class labels.")
-        matches = [
-            i for i, class_value in enumerate(classes)
-            if class_value == predicted_class
-        ]
-        if not matches:
-            raise ValueError("Could not match the predicted class to model classes.")
-        class_index = matches[0]
+        classes = pipeline.classes_
+        class_index = list(classes).index(predicted_class)
 
         def prediction_function(data):
             frame = pd.DataFrame(data, columns=features)
-            frame = convert_frame(frame, features, source)
+            frame = decode_frame(frame)
             scores = np.asarray(pipeline.decision_function(frame))
+
             if scores.ndim == 1:
                 return scores if class_index == 1 else -scores
+
             return scores[:, class_index]
 
-        output_description = "decision score for the predicted class"
+        output_description = "decision score for predicted class"
 
     else:
-        # Regression path, used for the Parkinson's UPDRS estimate.
         def prediction_function(data):
             frame = pd.DataFrame(data, columns=features)
-            frame = convert_frame(frame, features, source)
+            frame = decode_frame(frame)
             return pipeline.predict(frame)
 
         output_description = "predicted regression output"
 
-    # Permutation SHAP works with many sklearn pipelines, including preprocessing.
     explainer = shap.Explainer(
         prediction_function,
-        background,
+        background_encoded,
         algorithm="permutation"
     )
 
-    # PermutationExplainer needs at least 2 * number_of_features + 1 evaluations.
     max_evals = max(2 * len(features) + 1, 100)
-    explanation = explainer(model_input, max_evals=max_evals)
 
-    values = np.asarray(explanation.values)
-    values = values.reshape(-1)
+    explanation = explainer(
+        input_encoded,
+        max_evals=max_evals
+    )
+
+    values = np.asarray(explanation.values).reshape(-1)
 
     if len(values) != len(features):
-        raise ValueError(
-            "SHAP returned a different number of feature contributions than expected."
-        )
+        raise ValueError("Unexpected number of SHAP feature values.")
 
     result = pd.DataFrame({
         "Feature": [str(feature) for feature in features],
-        "SHAP impact": values.astype(float),
+        "SHAP impact": values.astype(float)
     })
+
     result["Absolute impact"] = result["SHAP impact"].abs()
-    result = result.sort_values("Absolute impact", ascending=False).head(10)
+
+    result = result.sort_values(
+        "Absolute impact",
+        ascending=False
+    ).head(10)
 
     return result, output_description
-
-
 # --------------------------------- Image helpers ---------------------------------
 
 def load_image_model():

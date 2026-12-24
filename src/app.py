@@ -329,96 +329,89 @@ def explain_with_shap(bundle, model_input, source, features):
     pipeline = bundle["pipeline"]
     # Prepare background data
     background = source.reindex(columns=features).copy()
-    background = background.replace([np.inf, -np.inf], np.nan)
-    # Identify numeric and categorical columns
-    mappings = {}
-    numeric_features = []
+    # Remove columns that contain no usable values
+    background = background.dropna(axis=1, how="all")
+    if background.empty:
+        raise ValueError("No background data available for SHAP.")
+    # Restore any missing feature columns
     for feature in features:
-        sample = source[feature].dropna()
-        numeric = pd.to_numeric(sample, errors="coerce")
-        if not sample.empty and numeric.notna().mean() >= 0.8:
-            numeric_features.append(feature)
-            median_value = numeric.median()
-            background[feature] = pd.to_numeric(
+        if feature not in background.columns:
+            raise ValueError(f"Missing feature: {feature}")
+    # Fill missing values using median or mode
+    for feature in features:
+        if background[feature].isna().any():
+            numeric = pd.to_numeric(
                 background[feature], errors="coerce"
-            ).fillna(median_value)
-        else:
-            categories = list(pd.unique(sample.astype(str)))
-            if not categories:
-                raise ValueError(
-                    f"No valid categories found for feature: {feature}"
-                )
-            mappings[feature] = {
-                value: index for index, value in enumerate(categories)
-            }
-            mode_values = sample.astype(str).mode()
-            fill_value = (
-                mode_values.iloc[0] if not mode_values.empty else categories[0]
             )
-            background[feature] = (
-                background[feature].astype(str)
-                .replace("nan", np.nan)
-                .fillna(fill_value)
-            )
-    if background.empty or background.isna().any().any():
-        raise ValueError("SHAP background data could not be prepared.")
+            if numeric.notna().mean() >= 0.8:
+                background[feature] = numeric.fillna(numeric.median())
+            else:
+                mode = background[feature].mode()
+                if not mode.empty:
+                    background[feature] = background[feature].fillna(
+                        mode.iloc[0]
+                    )
+    background = background.dropna(subset=features)
+    if background.empty:
+        raise ValueError("No complete background rows available.")
     background = background.sample(
         n=min(10, len(background)),
         random_state=42
     )
-    # Encode categorical features into numeric values
+    # Encode categorical features
+    mappings = {}
+    for feature in features:
+        sample = source[feature].dropna()
+        numeric = pd.to_numeric(sample, errors="coerce")
+        if sample.empty:
+            raise ValueError(f"No training values for {feature}.")
+        if numeric.notna().mean() < 0.8:
+            categories = list(pd.unique(sample.astype(str)))
+            mappings[feature] = {
+                value: index
+                for index, value in enumerate(categories)
+            }
     def encode_frame(frame):
-        encoded = frame[features].copy()
+        encoded = frame.reindex(columns=features).copy()
         for feature in features:
             if feature in mappings:
                 mapping = mappings[feature]
-                fallback = next(iter(mapping.values()))
                 encoded[feature] = (
-                    encoded[feature].astype(str)
-                    .map(mapping)
-                    .fillna(fallback)
+                    encoded[feature].astype(str).map(mapping)
                 )
+                encoded[feature] = encoded[feature].fillna(0)
             else:
                 encoded[feature] = pd.to_numeric(
                     encoded[feature], errors="coerce"
                 )
+                encoded[feature] = encoded[feature].fillna(
+                    background[feature].median()
+                    if pd.api.types.is_numeric_dtype(background[feature])
+                    else 0
+                )
         return encoded.astype(float)
-    # Convert encoded values back to original feature values
     def decode_frame(frame):
         decoded = frame[features].copy()
         for feature in features:
             if feature in mappings:
-                reverse_mapping = {
-                    value: key for key, value in mappings[feature].items()
-                }
+                categories = list(mappings[feature].keys())
                 def decode_value(value):
-                    code = int(round(float(value)))
-                    code = max(
-                        0,
-                        min(code, len(reverse_mapping) - 1)
-                    )
-                    return reverse_mapping[code]
-                decoded[feature] = decoded[feature].map(decode_value)
+                    index = int(round(float(value)))
+                    index = max(0, min(index, len(categories) - 1))
+                    return categories[index]
+                decoded[feature] = decoded[feature].apply(
+                    decode_value
+                )
         return convert_frame(decoded, features, source)
     background_encoded = encode_frame(background)
     input_encoded = encode_frame(model_input)
-    # Classification with probability scores
-    if hasattr(pipeline, "predict_proba"):
+    # Get model classes
+    classes = getattr(pipeline, "classes_", None)
+    if classes is None and hasattr(pipeline, "steps"):
+        classes = pipeline.steps[-1][1].classes_
+    # Classification using decision_function first
+    if hasattr(pipeline, "decision_function") and classes is not None:
         predicted_class = pipeline.predict(model_input)[0]
-        classes = pipeline.classes_
-        class_index = list(classes).index(predicted_class)
-        def prediction_function(data):
-            frame = pd.DataFrame(data, columns=features)
-            frame = decode_frame(frame)
-            return pipeline.predict_proba(frame)[:, class_index]
-        output_description = (
-            f"model score for predicted class "
-            f"{decode_prediction(predicted_class, bundle)}"
-        )
-    # Classification with decision scores
-    elif hasattr(pipeline, "decision_function"):
-        predicted_class = pipeline.predict(model_input)[0]
-        classes = pipeline.classes_
         class_index = list(classes).index(predicted_class)
         def prediction_function(data):
             frame = pd.DataFrame(data, columns=features)
@@ -430,20 +423,34 @@ def explain_with_shap(bundle, model_input, source, features):
                 return scores if class_index == 1 else -scores
             return scores[:, class_index]
         output_description = "decision score for predicted class"
-    # Regression (Parkinson's)
+    elif hasattr(pipeline, "predict_proba") and classes is not None:
+        predicted_class = pipeline.predict(model_input)[0]
+        class_index = list(classes).index(predicted_class)
+        def prediction_function(data):
+            frame = pd.DataFrame(data, columns=features)
+            frame = decode_frame(frame)
+            return pipeline.predict_proba(frame)[:, class_index]
+        output_description = (
+            f"model score for predicted class "
+            f"{decode_prediction(predicted_class, bundle)}"
+        )
     else:
+        # Regression path for Parkinson's UPDRS
         def prediction_function(data):
             frame = pd.DataFrame(data, columns=features)
             frame = decode_frame(frame)
             return pipeline.predict(frame)
         output_description = "predicted regression output"
-    # Generate SHAP explanation
+    # Create SHAP explainer
     explainer = shap.Explainer(
         prediction_function,
         background_encoded,
         algorithm="permutation"
     )
-    max_evals = max(2 * len(features) + 1, 100)
+    max_evals = max(
+        2 * len(features) + 1,
+        100
+    )
     explanation = explainer(
         input_encoded,
         max_evals=max_evals
@@ -453,68 +460,18 @@ def explain_with_shap(bundle, model_input, source, features):
         raise ValueError(
             "Unexpected number of SHAP feature values."
         )
-    # Prepare SHAP results
     result = pd.DataFrame({
         "Feature": [str(feature) for feature in features],
         "SHAP impact": values.astype(float)
     })
-    result["Absolute impact"] = result["SHAP impact"].abs()
+    result["Absolute impact"] = (
+        result["SHAP impact"].abs()
+    )
     result = result.sort_values(
         "Absolute impact",
         ascending=False
     ).head(10)
     return result, output_description
-
-# --------------------------------- Image helpers ---------------------------------
-
-def load_image_model():
-    if not IMAGE_MODEL_PATH.exists():
-        return None, None, (
-            f"No trained image model found at `{IMAGE_MODEL_PATH}`. "
-            "Image preview is available, but image prediction needs a compatible "
-            "trained model."
-        )
-    if not IMAGE_CLASSES_PATH.exists():
-        return None, None, (
-            f"Missing class-name file: `{IMAGE_CLASSES_PATH}`. "
-            "It must contain a JSON list in the same order as the model classes."
-        )
-
-    try:
-        import tensorflow as tf
-    except ImportError:
-        return None, None, (
-            "TensorFlow is not installed. Image prediction is unavailable until "
-            "a compatible TensorFlow dependency and model are provided."
-        )
-
-    try:
-        model = tf.keras.models.load_model(IMAGE_MODEL_PATH)
-        class_names = json.loads(IMAGE_CLASSES_PATH.read_text(encoding="utf-8"))
-        if not isinstance(class_names, list) or not class_names:
-            raise ValueError("class_names.json must contain a non-empty JSON list.")
-        return model, class_names, None
-    except Exception as exc:
-        return None, None, f"Could not load the image model: {exc}"
-
-
-def predict_image(image, model, class_names):
-    image = image.convert("RGB").resize((224, 224))
-    array = np.asarray(image, dtype="float32") / 255.0
-    array = np.expand_dims(array, axis=0)
-    output = model.predict(array, verbose=0)
-    scores = np.asarray(output).reshape(-1)
-
-    if len(scores) != len(class_names):
-        raise ValueError(
-            f"Model returned {len(scores)} scores, but class_names.json contains "
-            f"{len(class_names)} labels."
-        )
-
-    best_index = int(np.argmax(scores))
-    return class_names[best_index], scores
-
-
 # --------------------------------- Main dashboard ---------------------------------
 
 tabs = st.tabs([

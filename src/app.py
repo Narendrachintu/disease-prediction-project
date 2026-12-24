@@ -324,183 +324,177 @@ def show_training_range_warnings(input_df, features, source):
 
 
 # --------------------------------- SHAP explanation ---------------------------------
-# --------------------------------- SHAP explanation ---------------------------------
 
-def explain_with_shap(
-    bundle,
-    model_input,
-    source,
-    features,
-    is_regression=False
-):
-    import shap
+def explain_with_shap(bundle, model_input, source, features):
+    """
+    Explain the current prediction with model-agnostic SHAP.
+    Positive/negative impact refers to the model output, not medical causation.
+    """
+    try:
+        import shap
+    except ImportError as exc:
+        raise ImportError(
+            "SHAP is not installed. Add 'shap' to requirements.txt and redeploy."
+        ) from exc
 
     pipeline = bundle["pipeline"]
-
-    # Keep the original feature order.
-    model_input = model_input[features].copy()
-
-    # Prepare background data from the training dataset.
-    background = source.reindex(columns=features).copy()
+    background = source.reindex(columns=features).dropna()
 
     if background.empty:
-        raise ValueError("Training background data is empty.")
-
-    # Fill missing values without changing categorical values.
-    for col in features:
-
-        if pd.api.types.is_numeric_dtype(background[col]):
-            background[col] = pd.to_numeric(
-                background[col], errors="coerce"
-            )
-
-            median = background[col].median()
-
-            if pd.isna(median):
-                median = 0
-
-            background[col] = background[col].fillna(median)
-
-        else:
-            mode = background[col].mode(dropna=True)
-
-            if not mode.empty:
-                background[col] = background[col].fillna(
-                    mode.iloc[0]
-                )
-            else:
-                background[col] = background[col].fillna("Unknown")
+        raise ValueError(
+            "The cleaned training CSV has no complete background rows for SHAP."
+        )
 
     background = background.sample(
-        n=min(20, len(background)),
+        n=min(10, len(background)),
         random_state=42
     )
 
-    # Model prediction wrapper.
-    def predict_function(data):
+    # Explain the output corresponding to the class predicted for this record.
+    if hasattr(pipeline, "predict_proba"):
+        predicted_class = pipeline.predict(model_input)[0]
+        classes = getattr(pipeline, "classes_", None)
+        if classes is None:
+            raise ValueError("The model does not expose its class labels.")
 
-        frame = pd.DataFrame(
-            data,
-            columns=features
-        )
+        matches = [
+            i for i, class_value in enumerate(classes)
+            if class_value == predicted_class
+        ]
+        if not matches:
+            raise ValueError("Could not match the predicted class to model classes.")
+        class_index = matches[0]
 
-        frame = convert_frame(
-            frame,
-            features,
-            source
-        )
-
-        if is_regression:
-            return np.asarray(
-                pipeline.predict(frame)
-            ).reshape(-1)
-
-        if hasattr(pipeline, "predict_proba"):
-            predicted_class = pipeline.predict(model_input)[0]
-            classes = np.asarray(pipeline.classes_)
-
-            matching = np.where(classes == predicted_class)[0]
-
-            if len(matching) == 0:
-                raise ValueError("Predicted class was not found.")
-
-            class_index = int(matching[0])
-
+        def prediction_function(data):
+            frame = pd.DataFrame(data, columns=features)
+            frame = convert_frame(frame, features, source)
             return pipeline.predict_proba(frame)[:, class_index]
 
-        if hasattr(pipeline, "decision_function"):
-            predicted_class = pipeline.predict(model_input)[0]
-            classes = np.asarray(pipeline.classes_)
-
-            matching = np.where(classes == predicted_class)[0]
-
-            if len(matching) == 0:
-                raise ValueError("Predicted class was not found.")
-
-            class_index = int(matching[0])
-
-            scores = np.asarray(
-                pipeline.decision_function(frame)
-            )
-
-            if scores.ndim == 1:
-                return scores if class_index == 1 else -scores
-
-            return scores[:, class_index]
-
-        raise ValueError(
-            "The selected model does not support SHAP explanations."
+        output_description = (
+            f"model score for predicted class {decode_prediction(predicted_class, bundle)}"
         )
 
-    # Description of the output being explained.
-    if is_regression:
-        output_description = "predicted regression output"
-    elif hasattr(pipeline, "predict_proba"):
-        output_description = "predicted-class model score"
-    else:
-        output_description = "predicted-class decision score"
+    elif hasattr(pipeline, "decision_function"):
+        predicted_class = pipeline.predict(model_input)[0]
+        classes = getattr(pipeline, "classes_", None)
+        if classes is None:
+            raise ValueError("The model does not expose its class labels.")
+        matches = [
+            i for i, class_value in enumerate(classes)
+            if class_value == predicted_class
+        ]
+        if not matches:
+            raise ValueError("Could not match the predicted class to model classes.")
+        class_index = matches[0]
 
-    # Create permutation explainer.
+        def prediction_function(data):
+            frame = pd.DataFrame(data, columns=features)
+            frame = convert_frame(frame, features, source)
+            scores = np.asarray(pipeline.decision_function(frame))
+            if scores.ndim == 1:
+                return scores if class_index == 1 else -scores
+            return scores[:, class_index]
+
+        output_description = "decision score for the predicted class"
+
+    else:
+        # Regression path, used for the Parkinson's UPDRS estimate.
+        def prediction_function(data):
+            frame = pd.DataFrame(data, columns=features)
+            frame = convert_frame(frame, features, source)
+            return pipeline.predict(frame)
+
+        output_description = "predicted regression output"
+
+    # Permutation SHAP works with many sklearn pipelines, including preprocessing.
     explainer = shap.Explainer(
-        predict_function,
+        prediction_function,
         background,
         algorithm="permutation"
     )
 
-    max_evals = max(
-        2 * len(features) + 1,
-        100
-    )
+    # PermutationExplainer needs at least 2 * number_of_features + 1 evaluations.
+    max_evals = max(2 * len(features) + 1, 100)
+    explanation = explainer(model_input, max_evals=max_evals)
 
-    explanation = explainer(
-        model_input,
-        max_evals=max_evals
-    )
+    values = np.asarray(explanation.values)
+    values = values.reshape(-1)
 
-    # Extract SHAP values.
-    shap_values = np.asarray(explanation.values)
-
-    if shap_values.ndim == 2:
-        shap_values = shap_values[0]
-
-    shap_values = shap_values.reshape(-1)
-
-    if len(shap_values) != len(features):
+    if len(values) != len(features):
         raise ValueError(
-            "SHAP output does not match the number of input features."
+            "SHAP returned a different number of feature contributions than expected."
         )
 
-    # Create result dataframe.
     result = pd.DataFrame({
-        "Feature": [str(x) for x in features],
-        "SHAP impact": shap_values.astype(float)
+        "Feature": [str(feature) for feature in features],
+        "SHAP impact": values.astype(float),
     })
-
-    result["Absolute impact"] = (
-        result["SHAP impact"].abs()
-    )
-
-    result = result.sort_values(
-        "Absolute impact",
-        ascending=False
-    ).head(10)
+    result["Absolute impact"] = result["SHAP impact"].abs()
+    result = result.sort_values("Absolute impact", ascending=False).head(10)
 
     return result, output_description
+
+
+# --------------------------------- Image helpers ---------------------------------
+
+def load_image_model():
+    if not IMAGE_MODEL_PATH.exists():
+        return None, None, (
+            f"No trained image model found at `{IMAGE_MODEL_PATH}`. "
+            "Image preview is available, but image prediction needs a compatible "
+            "trained model."
+        )
+    if not IMAGE_CLASSES_PATH.exists():
+        return None, None, (
+            f"Missing class-name file: `{IMAGE_CLASSES_PATH}`. "
+            "It must contain a JSON list in the same order as the model classes."
+        )
+
+    try:
+        import tensorflow as tf
+    except ImportError:
+        return None, None, (
+            "TensorFlow is not installed. Image prediction is unavailable until "
+            "a compatible TensorFlow dependency and model are provided."
+        )
+
+    try:
+        model = tf.keras.models.load_model(IMAGE_MODEL_PATH)
+        class_names = json.loads(IMAGE_CLASSES_PATH.read_text(encoding="utf-8"))
+        if not isinstance(class_names, list) or not class_names:
+            raise ValueError("class_names.json must contain a non-empty JSON list.")
+        return model, class_names, None
+    except Exception as exc:
+        return None, None, f"Could not load the image model: {exc}"
+
+
+def predict_image(image, model, class_names):
+    image = image.convert("RGB").resize((224, 224))
+    array = np.asarray(image, dtype="float32") / 255.0
+    array = np.expand_dims(array, axis=0)
+    output = model.predict(array, verbose=0)
+    scores = np.asarray(output).reshape(-1)
+
+    if len(scores) != len(class_names):
+        raise ValueError(
+            f"Model returned {len(scores)} scores, but class_names.json contains "
+            f"{len(class_names)} labels."
+        )
+
+    best_index = int(np.argmax(scores))
+    return class_names[best_index], scores
+
+
 # --------------------------------- Main dashboard ---------------------------------
+
 tabs = st.tabs([
     "Dashboard",
     "CSV batch prediction",
     "Medical image prediction",
 ])
 
-# ==================================================
-# TAB 1: DASHBOARD
-# ==================================================
-
 with tabs[0]:
-
     st.subheader("Predict a condition")
-
     st.write(
         "Select a model, enter the required values, and run a prediction. "
         "This educational tool cannot diagnose disease."
@@ -516,233 +510,142 @@ with tabs[0]:
     model_path = MODEL_DIR / selected_config["model"]
 
     if not model_path.exists():
-
         st.error(
             f"Model file is missing: {model_path}. "
             "Check that the model was uploaded to the repository's models folder."
         )
-
     else:
-
         bundle, model_error = load_bundle(selected_disease)
         source = load_source(selected_disease)
 
         if model_error:
-
             st.error(model_error)
-
         else:
-
             features = get_features(bundle)
-
             if not features:
-
-                st.error(
-                    "This model bundle does not list its required input features."
-                )
-
+                st.error("This model bundle does not list its required input features.")
             elif source.empty:
-
                 st.error(
                     f"Training reference CSV is missing or empty: "
                     f"{DATA_DIR / selected_config['csv']}"
                 )
-
             else:
-
                 missing_source_features = [
-                    feature for feature in features
-                    if feature not in source.columns
+                    feature for feature in features if feature not in source.columns
                 ]
-
                 if missing_source_features:
-
                     st.error(
                         "The cleaned CSV is missing model feature columns: "
                         + ", ".join(map(str, missing_source_features))
                     )
-
                 else:
-
                     st.markdown("### Enter input values")
-
                     st.caption(
                         "Fields and example values come from the cleaned training dataset. "
                         "Use the same units and categories as the training data."
                     )
 
                     with st.form("single_patient_prediction"):
-
                         input_values = build_input_widgets(
                             features,
                             source,
                             f"single_{selected_disease}"
                         )
-
                         submitted = st.form_submit_button(
                             "Predict",
                             type="primary"
                         )
 
                     if submitted:
-
                         try:
-
                             input_df = pd.DataFrame([input_values])
+                            show_training_range_warnings(input_df, features, source)
+                            model_input = convert_frame(input_df, features, source)
 
-                            show_training_range_warnings(
-                                input_df,
-                                features,
-                                source
-                            )
-
-                            model_input = convert_frame(
-                                input_df,
-                                features,
-                                source
-                            )
-
-                            prediction = bundle["pipeline"].predict(
-                                model_input
-                            )[0]
-
-                            decoded = decode_prediction(
-                                prediction,
-                                bundle
-                            )
+                            prediction = bundle["pipeline"].predict(model_input)[0]
+                            decoded = decode_prediction(prediction, bundle)
 
                             st.markdown("---")
                             st.subheader("Prediction result")
 
-                            # Regression prediction
-
                             if selected_config.get("regression"):
-
                                 st.metric(
                                     "Estimated total_UPDRS",
                                     f"{float(prediction):.3f}"
                                 )
-
                                 st.info(
-                                    "This is a regression estimate, not a disease "
-                                    "probability or a diagnosis."
+                                    "This is a regression estimate, not a disease probability "
+                                    "or a diagnosis."
                                 )
-
-                            # Classification prediction
-
                             else:
-
-                                st.write(
-                                    f"**Predicted class:** {decoded}"
-                                )
+                                st.write(f"**Predicted class:** {decoded}")
 
                                 probability = None
-
                                 try:
-
-                                    if hasattr(
-                                        bundle["pipeline"],
-                                        "predict_proba"
-                                    ):
-
-                                        probabilities = (
-                                            bundle["pipeline"].predict_proba(
-                                                model_input
-                                            )[0]
-                                        )
-
+                                    if hasattr(bundle["pipeline"], "predict_proba"):
+                                        probabilities = bundle["pipeline"].predict_proba(
+                                            model_input
+                                        )[0]
                                         classes = getattr(
-                                            bundle["pipeline"],
-                                            "classes_",
-                                            None
+                                            bundle["pipeline"], "classes_", None
                                         )
-
                                         if classes is not None:
-
                                             for class_index, class_value in enumerate(classes):
-
                                                 if class_value == prediction:
-
                                                     probability = (
-                                                        float(
-                                                            probabilities[class_index]
-                                                        ) * 100
+                                                        float(probabilities[class_index]) * 100
                                                     )
-
                                                     break
-
                                 except Exception:
-
                                     probability = None
 
                                 if probability is not None:
-
                                     st.metric(
                                         "Predicted-class model score",
                                         f"{probability:.2f}%"
                                     )
-
                                     st.caption(
-                                        "This is a model score, not necessarily "
-                                        "a calibrated clinical probability."
+                                        "This is a model score, not necessarily a calibrated "
+                                        "clinical probability."
                                     )
-
                                 else:
-
                                     st.caption(
-                                        "This model does not provide a "
-                                        "class probability score."
+                                        "This model does not provide a class probability score."
                                     )
 
-                            # ==================================
-                            # SHAP EXPLANATION
-                            # ==================================
-
+                            # Individual prediction explanation using SHAP.
                             st.markdown("---")
-
-                            st.subheader(
-                                "Features influencing this prediction"
+                            st.subheader("Features influencing this prediction")
+                            st.caption(
+                                "SHAP explains how the model's input features influence its "
+                                "output for this record. It does not prove that a feature "
+                                "caused a disease."
                             )
 
                             try:
-
                                 shap_df, output_description = explain_with_shap(
-                                    bundle=bundle,
-                                    model_input=model_input,
-                                    source=source,
-                                    features=features,
-                                    is_regression=selected_config.get(
-                                        "regression",
-                                        False
-                                    )
+                                    bundle,
+                                    model_input,
+                                    source,
+                                    features
                                 )
 
-                                # Hide age and gender
-
+                                # Respect the earlier display preference to omit age/gender.
                                 shap_display = shap_df[
-                                    ~shap_df["Feature"]
-                                    .astype(str)
-                                    .str.strip()
-                                    .str.lower()
-                                    .isin({"age", "gender"})
+                                    ~shap_df["Feature"].str.strip().str.lower().isin(
+                                        {"age", "gender"}
+                                    )
                                 ].copy()
 
                                 st.caption(
                                     f"Explanation of the {output_description}. "
-                                    "Positive values increase the explained model "
-                                    "output; negative values decrease it."
+                                    "Positive values push the explained output higher; "
+                                    "negative values push it lower."
                                 )
 
                                 if shap_display.empty:
-
-                                    st.info(
-                                        "No features are available to display."
-                                    )
-
+                                    st.info("No features are available to display.")
                                 else:
-
-                                    st.markdown("### SHAP values")
-
                                     st.dataframe(
                                         shap_display[
                                             ["Feature", "SHAP impact"]
@@ -750,109 +653,61 @@ with tabs[0]:
                                         hide_index=True,
                                         use_container_width=True
                                     )
-
-                                    st.markdown("### SHAP impact chart")
-
-                                    chart_data = shap_display.sort_values(
-                                        "SHAP impact",
-                                        ascending=True
+                                    st.markdown("#### SHAP impact chart")
+                                    st.bar_chart(
+                                        shap_display.set_index("Feature")["SHAP impact"]
                                     )
-
-                                    import matplotlib.pyplot as plt
-
-                                    fig, ax = plt.subplots(
-                                        figsize=(9, 5)
+                                    st.caption(
+                                        "Features are ordered by absolute SHAP impact. "
+                                        "The sign indicates direction relative to the model output."
                                     )
-
-                                    ax.barh(
-                                        chart_data["Feature"].astype(str),
-                                        chart_data["SHAP impact"]
-                                    )
-
-                                    ax.set_xlabel("SHAP impact")
-                                    ax.set_ylabel("Features")
-
-                                    ax.set_title(
-                                        "Feature contribution to model output"
-                                    )
-
-                                    ax.axvline(
-                                        0,
-                                        linewidth=0.8
-                                    )
-
-                                    plt.tight_layout()
-
-                                    st.pyplot(fig)
-
-                                    plt.close(fig)
 
                             except Exception as exc:
-
                                 st.warning(
-                                    "Prediction completed, but SHAP explanation "
+                                    "The prediction completed, but its SHAP explanation "
                                     "could not be generated."
                                 )
+                                st.code(str(exc))
 
-                                st.error(str(exc))
+                            st.caption(
+                                "Model explanations describe statistical patterns learned "
+                                "from the training data. They are not medical causes, "
+                                "risk factors established for an individual, or treatment advice."
+                            )
 
                         except Exception as exc:
-
-                            st.error("Prediction failed.")
-
+                            st.error("Could not run the prediction with these values.")
                             st.code(str(exc))
 
 
-# ==================================================
-# TAB 2: CSV BATCH PREDICTION
-# ==================================================
-
 with tabs[1]:
-
     st.subheader("CSV batch prediction")
-
     dataset_name = st.selectbox(
         "Choose a model category",
         list(DATASETS.keys()),
         key="csv_dataset"
     )
-
     config = DATASETS[dataset_name]
-
     bundle, error = load_bundle(dataset_name)
 
     if error:
-
         st.error(error)
-
     else:
-
         features = get_features(bundle)
         source = load_source(dataset_name)
 
         if not features:
-
-            st.error(
-                "The model bundle does not list its input features."
-            )
-
+            st.error("The model bundle does not list its input features.")
         elif source.empty:
-
             st.error(
                 f"Training reference CSV is missing or empty: "
                 f"{DATA_DIR / config['csv']}"
             )
-
         else:
-
             st.write(
                 "Upload a CSV with one record per row and all required feature columns."
             )
-
-            st.caption(
-                "Column names must match the model's training features exactly."
-            )
-
+            st.caption("Column names must match the model's training features exactly.")
             uploaded_csv = st.file_uploader(
                 "Choose CSV file",
                 type=["csv"],
@@ -860,132 +715,65 @@ with tabs[1]:
             )
 
             if uploaded_csv is not None:
-
                 try:
-
                     input_df = pd.read_csv(uploaded_csv)
+                    st.write(f"Uploaded rows: {len(input_df)}")
+                    st.dataframe(input_df.head(), use_container_width=True)
 
-                    st.write(
-                        f"Uploaded rows: {len(input_df)}"
-                    )
-
-                    st.dataframe(
-                        input_df.head(),
-                        use_container_width=True
-                    )
-
-                    missing = [
-                        feature for feature in features
-                        if feature not in input_df.columns
-                    ]
-
+                    missing = [feature for feature in features if feature not in input_df.columns]
                     if missing:
-
                         st.error(
                             "Missing required columns: "
                             + ", ".join(map(str, missing))
                         )
-
-                    elif st.button(
-                        "Run batch predictions",
-                        type="primary"
-                    ):
-
-                        model_input = convert_frame(
-                            input_df,
-                            features,
-                            source
-                        )
-
-                        predictions = bundle["pipeline"].predict(
-                            model_input
-                        )
+                    elif st.button("Run batch predictions", type="primary"):
+                        model_input = convert_frame(input_df, features, source)
+                        predictions = bundle["pipeline"].predict(model_input)
 
                         output_df = input_df.copy()
-
                         if config.get("regression"):
-
-                            output_df[
-                                "Estimated total_UPDRS"
-                            ] = predictions
-
+                            output_df["Estimated total_UPDRS"] = predictions
                         else:
-
                             output_df["Predicted class"] = [
-                                str(
-                                    decode_prediction(value, bundle)
-                                )
+                                str(decode_prediction(value, bundle))
                                 for value in predictions
                             ]
 
                             try:
-
-                                if hasattr(
-                                    bundle["pipeline"],
-                                    "predict_proba"
-                                ):
-
-                                    probabilities = (
-                                        bundle["pipeline"].predict_proba(
-                                            model_input
-                                        )
+                                if hasattr(bundle["pipeline"], "predict_proba"):
+                                    probabilities = bundle["pipeline"].predict_proba(
+                                        model_input
                                     )
-
-                                    output_df[
-                                        "Highest model score"
-                                    ] = probabilities.max(axis=1)
-
+                                    output_df["Highest model score"] = probabilities.max(axis=1)
                             except Exception:
-
                                 pass
 
-                        output_df[
-                            "Selected model category"
-                        ] = dataset_name
+                        output_df["Selected model category"] = dataset_name
 
-                        st.success(
-                            "Batch prediction completed."
-                        )
-
-                        st.dataframe(
-                            output_df,
-                            use_container_width=True
-                        )
-
+                        st.success("Batch prediction completed.")
+                        st.dataframe(output_df, use_container_width=True)
                         st.download_button(
                             "Download prediction report (CSV)",
-                            output_df.to_csv(
-                                index=False
-                            ).encode("utf-8"),
+                            output_df.to_csv(index=False).encode("utf-8"),
                             file_name="batch_prediction_report.csv",
                             mime="text/csv",
                         )
-
                         st.caption(
                             "Batch outputs are model estimates, not medical diagnoses. "
                             "Scores are not necessarily calibrated probabilities."
                         )
 
                 except Exception as exc:
-
                     st.error("Could not process this CSV.")
-
                     st.code(str(exc))
 
 
-# ==================================================
-# TAB 3: MEDICAL IMAGE PREDICTION
-# ==================================================
-
 with tabs[2]:
-
     st.subheader("Medical image prediction")
-
     st.write(
         "Upload an image for preview. Actual predictions are available only when "
         "a separately trained compatible image model is provided."
     )
-
     st.info(
         "Different medical image tasks require appropriately trained and validated models. "
         "A generic image model cannot reliably diagnose arbitrary medical images."
@@ -993,14 +781,8 @@ with tabs[2]:
 
     image_type = st.selectbox(
         "Image type",
-        [
-            "Chest X-ray",
-            "Brain MRI",
-            "Skin image",
-            "Other medical image"
-        ],
+        ["Chest X-ray", "Brain MRI", "Skin image", "Other medical image"],
     )
-
     uploaded_image = st.file_uploader(
         "Upload medical image",
         type=["png", "jpg", "jpeg"],
@@ -1008,11 +790,8 @@ with tabs[2]:
     )
 
     if uploaded_image is not None:
-
         try:
-
             image = Image.open(uploaded_image)
-
             st.image(
                 image,
                 caption=f"Uploaded image: {image_type}",
@@ -1020,25 +799,16 @@ with tabs[2]:
             )
 
             model, class_names, model_error = load_image_model()
-
             if model_error:
-
                 st.warning(model_error)
-
             else:
-
                 st.caption(
                     "The image preprocessing must match the image model's training setup. "
                     "This code uses 224×224 RGB images scaled to [0, 1]."
                 )
 
-                if st.button(
-                    "Predict image class",
-                    type="primary"
-                ):
-
+                if st.button("Predict image class", type="primary"):
                     try:
-
                         predicted_class, scores = predict_image(
                             image,
                             model,
@@ -1046,65 +816,40 @@ with tabs[2]:
                         )
 
                         st.subheader("Image model output")
-
-                        st.write(
-                            f"Predicted class: **{predicted_class}**"
-                        )
+                        st.write(f"Predicted class: **{predicted_class}**")
 
                         if len(scores):
-
                             st.metric(
                                 "Top image-class model score",
                                 f"{float(max(scores)) * 100:.2f}%"
                             )
 
                         st.warning(
-                            "This is an image-model score, not a confirmed disease "
-                            "probability or diagnosis. Consult a qualified healthcare professional."
+                            "This is an image-model score, not a confirmed disease probability "
+                            "or diagnosis. Consult a qualified healthcare professional."
                         )
 
                         report = pd.DataFrame([{
-
                             "Image filename": uploaded_image.name,
-
                             "Selected image type": image_type,
-
                             "Predicted class": predicted_class,
-
-                            "Generated at": datetime.now().isoformat(
-                                timespec="seconds"
-                            ),
-
+                            "Generated at": datetime.now().isoformat(timespec="seconds"),
                             "Model scores": json.dumps({
-
                                 name: float(score)
-
-                                for name, score in zip(
-                                    class_names,
-                                    scores
-                                )
-
+                                for name, score in zip(class_names, scores)
                             }),
-
                         }])
 
                         st.download_button(
                             "Download image prediction report",
-                            report.to_csv(
-                                index=False
-                            ).encode("utf-8"),
+                            report.to_csv(index=False).encode("utf-8"),
                             file_name="image_prediction_report.csv",
                             mime="text/csv",
                         )
 
                     except Exception as exc:
-
                         st.error("Image prediction failed.")
-
                         st.code(str(exc))
 
         except Exception as exc:
-
-            st.error(
-                f"Could not open this image: {exc}"
-            )
+            st.error(f"Could not open this image: {exc}")

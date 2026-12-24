@@ -324,65 +324,168 @@ def show_training_range_warnings(input_df, features, source):
 
 
 # --------------------------------- SHAP explanation ---------------------------------
-try:
-    shap_df, output_description = explain_with_shap(
-        bundle,
-        model_input,
-        source,
-        features
+# --------------------------------- SHAP explanation ---------------------------------
+
+def explain_with_shap(
+    bundle,
+    model_input,
+    source,
+    features,
+    is_regression=False
+):
+    import shap
+
+    pipeline = bundle["pipeline"]
+
+    # Keep the original feature order.
+    model_input = model_input[features].copy()
+
+    # Prepare background data from the training dataset.
+    background = source.reindex(columns=features).copy()
+
+    if background.empty:
+        raise ValueError("Training background data is empty.")
+
+    # Fill missing values without changing categorical values.
+    for col in features:
+
+        if pd.api.types.is_numeric_dtype(background[col]):
+            background[col] = pd.to_numeric(
+                background[col], errors="coerce"
+            )
+
+            median = background[col].median()
+
+            if pd.isna(median):
+                median = 0
+
+            background[col] = background[col].fillna(median)
+
+        else:
+            mode = background[col].mode(dropna=True)
+
+            if not mode.empty:
+                background[col] = background[col].fillna(
+                    mode.iloc[0]
+                )
+            else:
+                background[col] = background[col].fillna("Unknown")
+
+    background = background.sample(
+        n=min(20, len(background)),
+        random_state=42
     )
 
-    # Remove age and gender from display
-    shap_display = shap_df[
-        ~shap_df["Feature"].str.strip().str.lower().isin(
-            {"age", "gender"}
+    # Model prediction wrapper.
+    def predict_function(data):
+
+        frame = pd.DataFrame(
+            data,
+            columns=features
         )
-    ].copy()
 
-    st.caption(
-        f"Explanation: {output_description}. "
-        "Positive values push the model output higher; "
-        "negative values push it lower."
-    )
+        frame = convert_frame(
+            frame,
+            features,
+            source
+        )
 
-    if shap_display.empty:
-        st.info("No features available to display.")
+        if is_regression:
+            return np.asarray(
+                pipeline.predict(frame)
+            ).reshape(-1)
 
+        if hasattr(pipeline, "predict_proba"):
+            predicted_class = pipeline.predict(model_input)[0]
+            classes = np.asarray(pipeline.classes_)
+
+            matching = np.where(classes == predicted_class)[0]
+
+            if len(matching) == 0:
+                raise ValueError("Predicted class was not found.")
+
+            class_index = int(matching[0])
+
+            return pipeline.predict_proba(frame)[:, class_index]
+
+        if hasattr(pipeline, "decision_function"):
+            predicted_class = pipeline.predict(model_input)[0]
+            classes = np.asarray(pipeline.classes_)
+
+            matching = np.where(classes == predicted_class)[0]
+
+            if len(matching) == 0:
+                raise ValueError("Predicted class was not found.")
+
+            class_index = int(matching[0])
+
+            scores = np.asarray(
+                pipeline.decision_function(frame)
+            )
+
+            if scores.ndim == 1:
+                return scores if class_index == 1 else -scores
+
+            return scores[:, class_index]
+
+        raise ValueError(
+            "The selected model does not support SHAP explanations."
+        )
+
+    # Description of the output being explained.
+    if is_regression:
+        output_description = "predicted regression output"
+    elif hasattr(pipeline, "predict_proba"):
+        output_description = "predicted-class model score"
     else:
-        st.dataframe(
-            shap_display[["Feature", "SHAP impact"]],
-            hide_index=True,
-            use_container_width=True
+        output_description = "predicted-class decision score"
+
+    # Create permutation explainer.
+    explainer = shap.Explainer(
+        predict_function,
+        background,
+        algorithm="permutation"
+    )
+
+    max_evals = max(
+        2 * len(features) + 1,
+        100
+    )
+
+    explanation = explainer(
+        model_input,
+        max_evals=max_evals
+    )
+
+    # Extract SHAP values.
+    shap_values = np.asarray(explanation.values)
+
+    if shap_values.ndim == 2:
+        shap_values = shap_values[0]
+
+    shap_values = shap_values.reshape(-1)
+
+    if len(shap_values) != len(features):
+        raise ValueError(
+            "SHAP output does not match the number of input features."
         )
 
-        st.markdown("#### SHAP impact chart")
+    # Create result dataframe.
+    result = pd.DataFrame({
+        "Feature": [str(x) for x in features],
+        "SHAP impact": shap_values.astype(float)
+    })
 
-        import matplotlib.pyplot as plt
+    result["Absolute impact"] = (
+        result["SHAP impact"].abs()
+    )
 
-        chart_data = shap_display.sort_values(
-            "SHAP impact",
-            ascending=True
-        )
+    result = result.sort_values(
+        "Absolute impact",
+        ascending=False
+    ).head(10)
 
-        fig, ax = plt.subplots(figsize=(9, 5))
-
-        ax.barh(
-            chart_data["Feature"],
-            chart_data["SHAP impact"]
-        )
-
-        ax.set_xlabel("SHAP impact")
-        ax.set_ylabel("Features")
-        ax.set_title("Feature contribution to model output")
-        ax.axvline(0, linewidth=0.8)
-
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
-
-except Exception as exc:
-    st.error("SHAP explanation error:")
-    st.exception(exc)
+    return result, output_description
 # --------------------------------- Main dashboard ---------------------------------
 
 tabs = st.tabs([
@@ -512,68 +615,90 @@ with tabs[0]:
                                     )
 
                             # Individual prediction explanation using SHAP.
-                            st.markdown("---")
-                            st.subheader("Features influencing this prediction")
-                            st.caption(
-                                "SHAP explains how the model's input features influence its "
-                                "output for this record. It does not prove that a feature "
-                                "caused a disease."
-                            )
+                            # --------------------------------- SHAP display ---------------------------------
 
-                            try:
-                                shap_df, output_description = explain_with_shap(
-                                    bundle,
-                                    model_input,
-                                    source,
-                                    features
-                                )
+st.markdown("---")
+st.subheader("Features influencing this prediction")
 
-                                # Respect the earlier display preference to omit age/gender.
-                                shap_display = shap_df[
-                                    ~shap_df["Feature"].str.strip().str.lower().isin(
-                                        {"age", "gender"}
-                                    )
-                                ].copy()
+try:
 
-                                st.caption(
-                                    f"Explanation of the {output_description}. "
-                                    "Positive values push the explained output higher; "
-                                    "negative values push it lower."
-                                )
+    shap_df, output_description = explain_with_shap(
+        bundle=bundle,
+        model_input=model_input,
+        source=source,
+        features=features,
+        is_regression=selected_config.get("regression", False)
+    )
 
-                                if shap_display.empty:
-                                    st.info("No features are available to display.")
-                                else:
-                                    st.dataframe(
-                                        shap_display[
-                                            ["Feature", "SHAP impact"]
-                                        ],
-                                        hide_index=True,
-                                        use_container_width=True
-                                    )
-                                    st.markdown("#### SHAP impact chart")
-                                    st.bar_chart(
-                                        shap_display.set_index("Feature")["SHAP impact"]
-                                    )
-                                    st.caption(
-                                        "Features are ordered by absolute SHAP impact. "
-                                        "The sign indicates direction relative to the model output."
-                                    )
+    # Hide age and gender from the display.
+    shap_display = shap_df[
+        ~shap_df["Feature"].str.strip().str.lower().isin(
+            {"age", "gender"}
+        )
+    ].copy()
 
-                            except Exception as exc:
-                                st.error("SHAP explanation error:")
-                                st.exception(exc)
+    st.caption(
+        f"Explanation of the {output_description}. "
+        "Positive values increase the explained model output; "
+        "negative values decrease it."
+    )
 
-                            st.caption(
-                                "Model explanations describe statistical patterns learned "
-                                "from the training data. They are not medical causes, "
-                                "risk factors established for an individual, or treatment advice."
-                            )
+    if shap_display.empty:
 
-                        except Exception as exc:
-                            st.error("Could not run the prediction with these values.")
-                            st.code(str(exc))
+        st.info("No features are available to display.")
 
+    else:
+
+        # Display SHAP values.
+        st.markdown("### SHAP values")
+
+        st.dataframe(
+            shap_display[
+                ["Feature", "SHAP impact"]
+            ],
+            hide_index=True,
+            use_container_width=True
+        )
+
+        # SHAP graph.
+        st.markdown("### SHAP impact chart")
+
+        chart_data = shap_display.sort_values(
+            "SHAP impact",
+            ascending=True
+        )
+
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(figsize=(9, 5))
+
+        ax.barh(
+            chart_data["Feature"],
+            chart_data["SHAP impact"]
+        )
+
+        ax.set_xlabel("SHAP impact")
+        ax.set_ylabel("Features")
+        ax.set_title("Feature contribution to model output")
+
+        ax.axvline(
+            0,
+            linewidth=0.8
+        )
+
+        plt.tight_layout()
+
+        st.pyplot(fig)
+
+        plt.close(fig)
+
+except Exception as exc:
+
+    st.warning(
+        "Prediction completed, but SHAP explanation could not be generated."
+    )
+
+    st.error(str(exc))
 
 with tabs[1]:
     st.subheader("CSV batch prediction")

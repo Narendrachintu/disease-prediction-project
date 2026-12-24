@@ -324,251 +324,31 @@ def show_training_range_warnings(input_df, features, source):
 
 
 # --------------------------------- SHAP explanation ---------------------------------
-def explain_with_shap(bundle, model_input, source, features):
-    import shap
+import matplotlib.pyplot as plt
 
-    pipeline = bundle["pipeline"]
+st.markdown("#### SHAP impact chart")
 
-    # 1. Prepare background data
-    background = source.reindex(columns=features).copy()
+chart_data = shap_display.sort_values(
+    "SHAP impact",
+    ascending=True
+)
 
-    if background.empty:
-        raise ValueError("No background data available for SHAP.")
+fig, ax = plt.subplots(figsize=(9, 5))
 
-    # 2. Remove rows where all feature values are missing
-    background = background.dropna(how="all")
+ax.barh(
+    chart_data["Feature"],
+    chart_data["SHAP impact"]
+)
 
-    if background.empty:
-        raise ValueError("Background dataset contains no usable rows.")
+ax.set_xlabel("SHAP impact")
+ax.set_ylabel("Features")
+ax.set_title("Feature contribution to model output")
+ax.axvline(0, linewidth=0.8)
 
-    # 3. Fill missing values
-    for feature in features:
-        if feature not in background.columns:
-            raise ValueError(f"Missing feature: {feature}")
+plt.tight_layout()
 
-        numeric = pd.to_numeric(background[feature], errors="coerce")
-
-        if numeric.notna().mean() >= 0.8:
-            median_value = numeric.median()
-
-            if pd.isna(median_value):
-                median_value = 0
-
-            background[feature] = numeric.fillna(median_value)
-        else:
-            mode = background[feature].mode(dropna=True)
-
-            fill_value = mode.iloc[0] if not mode.empty else "Unknown"
-
-            background[feature] = (
-                background[feature]
-                .fillna(fill_value)
-                .astype(str)
-            )
-
-    # 4. Select a small background sample
-    background = background.sample(
-        n=min(20, len(background)),
-        random_state=42
-    )
-
-    # 5. Encode categorical values consistently
-    mappings = {}
-
-    for feature in features:
-        numeric = pd.to_numeric(
-            background[feature],
-            errors="coerce"
-        )
-
-        if numeric.notna().mean() < 0.8:
-            categories = list(
-                pd.unique(background[feature].astype(str))
-            )
-
-            mappings[feature] = {
-                value: index
-                for index, value in enumerate(categories)
-            }
-
-    def encode_frame(frame):
-        encoded = frame.reindex(columns=features).copy()
-
-        for feature in features:
-            if feature in mappings:
-                mapping = mappings[feature]
-
-                encoded[feature] = (
-                    encoded[feature]
-                    .astype(str)
-                    .map(mapping)
-                )
-
-                encoded[feature] = encoded[feature].fillna(0)
-
-            else:
-                encoded[feature] = pd.to_numeric(
-                    encoded[feature],
-                    errors="coerce"
-                )
-
-                median_value = pd.to_numeric(
-                    background[feature],
-                    errors="coerce"
-                ).median()
-
-                if pd.isna(median_value):
-                    median_value = 0
-
-                encoded[feature] = encoded[feature].fillna(
-                    median_value
-                )
-
-        return encoded.astype(float)
-
-    background_encoded = encode_frame(background)
-    input_encoded = encode_frame(model_input)
-
-    # 6. Decode SHAP inputs before passing them to the model
-    def decode_frame(frame):
-        decoded = pd.DataFrame(
-            frame,
-            columns=features
-        )
-
-        for feature in features:
-            if feature in mappings:
-                reverse_mapping = {
-                    value: key
-                    for key, value in mappings[feature].items()
-                }
-
-                decoded[feature] = (
-                    decoded[feature]
-                    .round()
-                    .astype(int)
-                    .map(reverse_mapping)
-                )
-
-        return convert_frame(decoded, features, source)
-
-    # 7. Determine whether this is classification or regression
-    is_regression = bool(
-        DATASETS.get(
-            next(
-                (
-                    name for name, config in DATASETS.items()
-                    if config.get("regression")
-                    and config["csv"] == "parkinsons_clean.csv"
-                ),
-                ""
-            ),
-            {}
-        ).get("regression", False)
-    ) and "total_UPDRS" in features
-
-    if is_regression:
-
-        def prediction_function(data):
-            frame = pd.DataFrame(data, columns=features)
-            frame = decode_frame(frame)
-
-            return np.asarray(
-                pipeline.predict(frame)
-            ).reshape(-1)
-
-        output_description = "Parkinson's regression prediction"
-
-    else:
-        predicted_class = pipeline.predict(model_input)[0]
-
-        classes = getattr(pipeline, "classes_", None)
-
-        if classes is None and hasattr(pipeline, "steps"):
-            final_estimator = pipeline.steps[-1][1]
-            classes = getattr(final_estimator, "classes_", None)
-
-        if classes is None:
-            raise ValueError(
-                "Could not identify the classification model classes."
-            )
-
-        class_index = list(classes).index(predicted_class)
-
-        def prediction_function(data):
-            frame = pd.DataFrame(data, columns=features)
-            frame = decode_frame(frame)
-
-            if hasattr(pipeline, "predict_proba"):
-                probabilities = pipeline.predict_proba(frame)
-                return probabilities[:, class_index]
-
-            if hasattr(pipeline, "decision_function"):
-                scores = np.asarray(
-                    pipeline.decision_function(frame)
-                )
-
-                if scores.ndim == 1:
-                    return scores if class_index == 1 else -scores
-
-                return scores[:, class_index]
-
-            raise ValueError(
-                "The classification model has no probability or decision function."
-            )
-
-        output_description = (
-            f"model output for predicted class "
-            f"{decode_prediction(predicted_class, bundle)}"
-        )
-
-    # 8. Create SHAP explainer
-    explainer = shap.Explainer(
-        prediction_function,
-        background_encoded,
-        algorithm="permutation"
-    )
-
-    max_evals = max(
-        2 * len(features) + 1,
-        100
-    )
-
-    explanation = explainer(
-        input_encoded,
-        max_evals=max_evals
-    )
-
-    # 9. Extract SHAP values
-    values = np.asarray(
-        explanation.values
-    ).reshape(-1)
-
-    if len(values) != len(features):
-        raise ValueError(
-            "SHAP returned an unexpected number of feature values."
-        )
-
-    # 10. Create result table
-    result = pd.DataFrame({
-        "Feature": [str(feature) for feature in features],
-        "SHAP impact": values.astype(float)
-    })
-
-    result["Absolute impact"] = (
-        result["SHAP impact"].abs()
-    )
-
-    result = (
-        result.sort_values(
-            "Absolute impact",
-            ascending=False
-        )
-        .head(10)
-        .reset_index(drop=True)
-    )
-
-    return result, output_description
+st.pyplot(fig)
+plt.close(fig)
 # --------------------------------- Main dashboard ---------------------------------
 
 tabs = st.tabs([

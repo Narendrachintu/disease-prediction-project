@@ -324,31 +324,65 @@ def show_training_range_warnings(input_df, features, source):
 
 
 # --------------------------------- SHAP explanation ---------------------------------
-import matplotlib.pyplot as plt
+try:
+    shap_df, output_description = explain_with_shap(
+        bundle,
+        model_input,
+        source,
+        features
+    )
 
-st.markdown("#### SHAP impact chart")
+    # Remove age and gender from display
+    shap_display = shap_df[
+        ~shap_df["Feature"].str.strip().str.lower().isin(
+            {"age", "gender"}
+        )
+    ].copy()
 
-chart_data = shap_display.sort_values(
-    "SHAP impact",
-    ascending=True
-)
+    st.caption(
+        f"Explanation: {output_description}. "
+        "Positive values push the model output higher; "
+        "negative values push it lower."
+    )
 
-fig, ax = plt.subplots(figsize=(9, 5))
+    if shap_display.empty:
+        st.info("No features available to display.")
 
-ax.barh(
-    chart_data["Feature"],
-    chart_data["SHAP impact"]
-)
+    else:
+        st.dataframe(
+            shap_display[["Feature", "SHAP impact"]],
+            hide_index=True,
+            use_container_width=True
+        )
 
-ax.set_xlabel("SHAP impact")
-ax.set_ylabel("Features")
-ax.set_title("Feature contribution to model output")
-ax.axvline(0, linewidth=0.8)
+        st.markdown("#### SHAP impact chart")
 
-plt.tight_layout()
+        import matplotlib.pyplot as plt
 
-st.pyplot(fig)
-plt.close(fig)
+        chart_data = shap_display.sort_values(
+            "SHAP impact",
+            ascending=True
+        )
+
+        fig, ax = plt.subplots(figsize=(9, 5))
+
+        ax.barh(
+            chart_data["Feature"],
+            chart_data["SHAP impact"]
+        )
+
+        ax.set_xlabel("SHAP impact")
+        ax.set_ylabel("Features")
+        ax.set_title("Feature contribution to model output")
+        ax.axvline(0, linewidth=0.8)
+
+        plt.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+
+except Exception as exc:
+    st.error("SHAP explanation error:")
+    st.exception(exc)
 # --------------------------------- Main dashboard ---------------------------------
 
 tabs = st.tabs([

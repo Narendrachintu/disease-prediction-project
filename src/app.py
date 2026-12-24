@@ -330,10 +330,28 @@ def explain_with_shap(bundle, model_input, source, features):
 
     pipeline = bundle["pipeline"]
 
-    background = source.reindex(columns=features).dropna()
+    background = source.reindex(columns=features).copy()
 
-    if background.empty:
-        raise ValueError("No complete background rows available.")
+background = background.replace([np.inf, -np.inf], np.nan)
+
+for feature in features:
+    if feature in mappings if 'mappings' in locals() else False:
+        continue
+
+    numeric = pd.to_numeric(background[feature], errors="coerce")
+
+    if numeric.notna().sum() > 0:
+        background[feature] = numeric.fillna(numeric.median())
+    else:
+        mode_values = background[feature].dropna().mode()
+
+        if not mode_values.empty:
+            background[feature] = background[feature].fillna(
+                mode_values.iloc[0]
+            )
+
+if background.empty or background.isna().any().any():
+    raise ValueError("SHAP background data could not be prepared.")
 
     background = background.sample(
         n=min(10, len(background)),
